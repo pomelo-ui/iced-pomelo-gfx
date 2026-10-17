@@ -374,3 +374,37 @@
             Point::new(10.0, 10.0)
         );
     }
+
+    #[test]
+    fn fill_paragraph_with_tight_line_height_covers_font_size() {
+        use iced_core::text::Paragraph as _;
+        use iced_core::text::Renderer as _;
+        let mut renderer = renderer();
+
+        let paragraph = iced_graphics::text::Paragraph::with_text(iced_core::text::Text {
+            content: "03",
+            bounds: IcedSize::new(200.0, 200.0),
+            size: Pixels(150.0),
+            line_height: iced_core::text::LineHeight::Relative(0.85),
+            font: Font::default(),
+            align_x: iced_core::text::Alignment::Left,
+            align_y: iced_core::alignment::Vertical::Top,
+            shaping: iced_core::text::Shaping::Advanced,
+            wrapping: iced_core::text::Wrapping::None,
+        });
+
+        renderer.fill_paragraph(
+            &paragraph,
+            Point::ORIGIN,
+            IcedColor::WHITE,
+            Rectangle::with_size(IcedSize::new(SIZE as f32, SIZE as f32)),
+        );
+
+        let text_item = &renderer.layers()[0].text[0];
+        let text_cmd = &text_item.as_slice()[0];
+        assert!(
+            text_cmd.bounds.height >= 150.0,
+            "bounds height must cover font size (150.0), but got {}",
+            text_cmd.bounds.height
+        );
+    }

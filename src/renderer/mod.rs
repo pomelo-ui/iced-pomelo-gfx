@@ -545,7 +545,12 @@ impl text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        let font_size = paragraph.buffer().metrics().font_size;
         let paragraph = paragraph.downgrade();
+        let mut min_bounds = paragraph.min_bounds;
+        if font_size > min_bounds.height {
+            min_bounds.height = font_size;
+        }
 
         // How big the paragraph says it is, which is the best anyone can know: `Paragraph`
         // exposes its buffer and this. It is also what iced's own backends report for one —
@@ -554,7 +559,7 @@ impl text::Renderer for Renderer {
         self.push_text(
             position,
             color,
-            Rectangle::new(position, paragraph.min_bounds),
+            Rectangle::new(position, min_bounds),
             TextRun::Shaped(paragraph),
             clip_bounds,
         );
@@ -582,13 +587,18 @@ impl text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        let mut bounds = text.bounds;
+        if text.size.0 > bounds.height {
+            bounds.height = text.size.0;
+        }
+
         // The text's own box, which is what iced's backends report for one run of text: the clip a
         // widget passes is usually its whole area, and using that would report a label as big as
         // the screen it sits on.
         self.push_text(
             position,
             color,
-            Rectangle::new(position, text.bounds),
+            Rectangle::new(position, bounds),
             TextRun::Parameters(Parameters {
                 content: text.content,
                 size: text.size.0,

@@ -244,7 +244,15 @@ fn commands(
             if previous == current {
                 Vec::new()
             } else {
-                rects(current, placement, clip)
+                let prev = rects(previous, placement, clip);
+                let curr = rects(current, placement, clip);
+                if prev == curr {
+                    curr
+                } else {
+                    let mut d = prev;
+                    d.extend(curr);
+                    d
+                }
             }
         },
     )
@@ -260,12 +268,16 @@ fn texts(previous: &[Item<Text>], current: &[Item<Text>], clip: Rectangle) -> Ve
         |previous, current| {
             if previous == current {
                 Vec::new()
-            } else if previous.transformation() != current.transformation() {
-                let mut d = text_rects(previous, clip);
-                d.extend(text_rects(current, clip));
-                d
             } else {
-                text_rects(current, clip)
+                let prev = text_rects(previous, clip);
+                let curr = text_rects(current, clip);
+                if prev == curr {
+                    curr
+                } else {
+                    let mut d = prev;
+                    d.extend(curr);
+                    d
+                }
             }
         },
     )
