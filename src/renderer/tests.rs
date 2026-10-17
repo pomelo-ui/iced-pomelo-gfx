@@ -347,3 +347,30 @@
 
         assert_eq!(renderer.open_transformations(), 0);
     }
+
+    #[test]
+    fn a_canvas_geometry_with_text_draws_into_layer_text() {
+        let mut renderer = renderer();
+        let mut frame = iced_graphics::geometry::Renderer::new_frame(
+            &renderer,
+            Rectangle::with_size(IcedSize::new(SIZE as f32, SIZE as f32)),
+        );
+
+        frame.fill_text(iced_graphics::geometry::Text {
+            content: String::from("Hi"),
+            position: Point::new(10.0, 10.0),
+            color: IcedColor::WHITE,
+            size: Pixels(16.0),
+            ..Default::default()
+        });
+
+        let geometry = frame.into_geometry();
+        iced_graphics::geometry::Renderer::draw_geometry(&mut renderer, geometry);
+
+        assert_eq!(renderer.layers()[0].text.len(), 1);
+        assert_eq!(renderer.layers()[0].text[0].as_slice().len(), 1);
+        assert_eq!(
+            renderer.layers()[0].text[0].as_slice()[0].position,
+            Point::new(10.0, 10.0)
+        );
+    }

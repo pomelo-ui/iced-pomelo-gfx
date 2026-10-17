@@ -38,7 +38,7 @@
 
 use std::sync::Arc;
 
-use iced_core::{Point, Radians, Rectangle, Size, Vector};
+use iced_core::{Point, Radians, Rectangle, Size, Transformation, Vector};
 use iced_graphics::cache::{Cached, Group};
 use iced_graphics::geometry::fill::Fill;
 use iced_graphics::geometry::frame::Backend;
@@ -68,6 +68,7 @@ pub struct Frame {
     transform: Transform,
     stack: Vec<Transform>,
     primitives: Vec<Primitive>,
+    text: Vec<crate::layer::Text>,
 }
 
 impl Frame {
@@ -78,6 +79,7 @@ impl Frame {
             transform: Transform::identity(),
             stack: Vec::new(),
             primitives: Vec::new(),
+            text: Vec::new(),
         }
     }
 
@@ -262,16 +264,90 @@ impl Backend for Frame {
         self.stroke(&Path::rectangle(top_left, size), stroke);
     }
 
-    /// Canvas text rasterization placeholder (avoids aborting firmware).
-    fn fill_text(&mut self, _text: impl Into<Text>) {
-        // Canvas text is not yet rasterized directly onto geometry frames.
-        // Safely no-op rather than aborting the runtime via panic.
+    /// Canvas text rasterization.
+    fn fill_text(&mut self, text: impl Into<Text>) {
+        let text = text.into();
+
+        let (scale_x, scale_y) = (self.transform.sx, self.transform.sy);
+
+        if self.transform.kx == 0.0
+            && self.transform.ky == 0.0
+            && scale_x == scale_y
+            && scale_x > 0.0
+        {
+            let (position, size, line_height, max_width) = if self.transform == Transform::identity() {
+                (
+                    text.position,
+                    text.size.0,
+                    text.line_height.to_absolute(text.size).0,
+                    text.max_width,
+                )
+            } else {
+                let mapped = self.transform.map_point(pomelo_gfx::Point {
+                    x: text.position.x,
+                    y: text.position.y,
+                });
+
+                let size = text.size.0 * scale_y;
+                let line_height = text.line_height.to_absolute(text.size).0 * scale_y;
+
+                (
+                    Point::new(mapped.x, mapped.y),
+                    size,
+                    line_height,
+                    text.max_width * scale_x,
+                )
+            };
+
+            let est_w = if max_width.is_finite() {
+                max_width
+            } else {
+                size * (text.content.len() as f32).max(1.0)
+            };
+            let est_h = line_height.max(size);
+
+            let x = match text.align_x {
+                iced_core::text::Alignment::Default
+                | iced_core::text::Alignment::Left
+                | iced_core::text::Alignment::Justified => position.x,
+                iced_core::text::Alignment::Center => position.x - est_w / 2.0,
+                iced_core::text::Alignment::Right => position.x - est_w,
+            };
+            let y = match text.align_y {
+                iced_core::alignment::Vertical::Top => position.y,
+                iced_core::alignment::Vertical::Center => position.y - est_h / 2.0,
+                iced_core::alignment::Vertical::Bottom => position.y - est_h,
+            };
+
+            let bounds = Rectangle::new(Point::new(x, y), Size::new(est_w, est_h));
+
+            self.text.push(crate::layer::Text {
+                position,
+                color: text.color,
+                bounds,
+                clip: self.clip_bounds,
+                run: TextRun::Parameters(Parameters {
+                    content: text.content,
+                    size,
+                    line_height,
+                    font: text.font,
+                    align_x: text.align_x,
+                    align_y: text.align_y,
+                    shaping: text.shaping,
+                    bounds: Size::new(max_width, f32::INFINITY),
+                }),
+                transformation: Transformation::IDENTITY,
+            });
+        } else {
+            text.draw_with(|path, color| self.fill(&path, color));
+        }
     }
 
-    /// Canvas stroked text rasterization placeholder (avoids aborting firmware).
-    fn stroke_text<'a>(&mut self, _text: impl Into<Text>, _stroke: impl Into<Stroke<'a>>) {
-        // Canvas stroked text is not yet rasterized directly onto geometry frames.
-        // Safely no-op rather than aborting the runtime via panic.
+    /// Canvas stroked text rasterization.
+    fn stroke_text<'a>(&mut self, text: impl Into<Text>, stroke: impl Into<Stroke<'a>>) {
+        let text = text.into();
+        let stroke = stroke.into();
+        text.draw_with(|path, _color| self.stroke(&path, stroke));
     }
 
     /// A frame for a group drawn into `clip_bounds`.
@@ -286,12 +362,14 @@ impl Backend for Frame {
             transform: self.transform,
             stack: Vec::new(),
             primitives: Vec::new(),
+            text: Vec::new(),
         }
     }
 
     /// Appends a group's commands to this frame's.
     fn paste(&mut self, frame: Self) {
         self.primitives.extend(frame.primitives);
+        self.text.extend(frame.text);
     }
 
     /// Not recorded yet: images need `iced_graphics`' `image` feature and the `image` crate, and
@@ -304,6 +382,7 @@ impl Backend for Frame {
     fn into_geometry(self) -> Self::Geometry {
         Geometry::Live {
             primitives: self.primitives,
+            text: self.text,
             clip_bounds: self.clip_bounds,
         }
     }
@@ -316,6 +395,8 @@ pub enum Geometry {
     Live {
         /// What was drawn, in order.
         primitives: Vec<Primitive>,
+        /// Text drawn to this frame.
+        text: Vec<crate::layer::Text>,
         /// What it was clipped to.
         clip_bounds: Rectangle,
     },
@@ -328,6 +409,8 @@ pub enum Geometry {
 pub struct Cache {
     /// What was drawn, in order.
     pub primitives: Arc<[Primitive]>,
+    /// Text drawn to this frame.
+    pub text: Arc<[crate::layer::Text]>,
     /// What it was clipped to.
     pub clip_bounds: Rectangle,
 }
@@ -338,6 +421,14 @@ impl Geometry {
         match self {
             Geometry::Live { primitives, .. } => primitives,
             Geometry::Cache(cache) => &cache.primitives,
+        }
+    }
+
+    /// Text drawn to this frame.
+    pub fn text(&self) -> &[crate::layer::Text] {
+        match self {
+            Geometry::Live { text, .. } => text,
+            Geometry::Cache(cache) => &cache.text,
         }
     }
 
@@ -361,9 +452,11 @@ impl Cached for Geometry {
         match self {
             Self::Live {
                 primitives,
+                text,
                 clip_bounds,
             } => Cache {
                 primitives: Arc::from(primitives),
+                text: Arc::from(text),
                 clip_bounds,
             },
             Self::Cache(cache) => cache,

@@ -260,6 +260,10 @@ fn texts(previous: &[Item<Text>], current: &[Item<Text>], clip: Rectangle) -> Ve
         |previous, current| {
             if previous == current {
                 Vec::new()
+            } else if previous.transformation() != current.transformation() {
+                let mut d = text_rects(previous, clip);
+                d.extend(text_rects(current, clip));
+                d
             } else {
                 text_rects(current, clip)
             }
@@ -269,12 +273,30 @@ fn texts(previous: &[Item<Text>], current: &[Item<Text>], clip: Rectangle) -> Ve
 
 /// The rectangles one text command occupies: its own box, inside what it was clipped to.
 fn text_rects(item: &Item<Text>, clip: Rectangle) -> Vec<Rectangle> {
+    let placement = Placement::of(item.transformation());
+    let item_clip = match item {
+        Item::Live(_) => clip,
+        Item::Group(_, clip_bounds, _) | Item::Cached(_, clip_bounds, _) => {
+            let Some(c) = placement.map(*clip_bounds).intersection(&clip) else {
+                return Vec::new();
+            };
+            c
+        }
+    };
+
     item.as_slice()
         .iter()
         .filter_map(|text| {
-            let clip = text.clip.intersection(&clip)?;
+            let text_clip = match item {
+                Item::Live(_) => text.clip.intersection(&item_clip)?,
+                _ => placement.map(text.clip).intersection(&item_clip)?,
+            };
+            let text_bounds = match item {
+                Item::Live(_) => text.bounds,
+                _ => placement.map(text.bounds),
+            };
 
-            clipped(text.bounds, clip)
+            clipped(text_bounds, text_clip)
         })
         .collect()
 }
@@ -332,6 +354,16 @@ fn item_damage(
     current: &Item<Primitive>,
     clip: Rectangle,
 ) -> Vec<Rectangle> {
+    if previous.transformation() != current.transformation() {
+        let prev_frame = item_frame(previous, clip);
+        let curr_frame = item_frame(current, clip);
+        if prev_frame == curr_frame {
+            return vec![curr_frame];
+        } else {
+            return vec![prev_frame, curr_frame];
+        }
+    }
+
     if let (Item::Cached(previous, ..), Item::Cached(current, ..)) = (previous, current) {
         if Arc::ptr_eq(previous, current) {
             return Vec::new();
@@ -540,6 +572,7 @@ mod tests {
                 line_height: 16.0,
                 font: Font::default(),
                 align_x: Alignment::Left,
+                align_y: iced_core::alignment::Vertical::Top,
                 shaping: Shaping::Basic,
                 bounds: Size::new(20.0, 10.0),
             }),
@@ -750,6 +783,25 @@ mod tests {
             damage,
             vec![covered(32.0)],
             "a cache that was rebuilt is walked like a group"
+        );
+    }
+
+    #[test]
+    fn a_scrolling_canvas_damages_its_frame() {
+        let commands: Arc<[Primitive]> = Arc::from(vec![square(0.0)]);
+        let big_canvas_bounds = Rectangle::new(Point::ORIGIN, Size::new(64.0, 200.0));
+
+        let item = |y| Item::Cached(commands.clone(), big_canvas_bounds, Transformation::translate(0.0, y));
+
+        let damage = Layer::damage(
+            &canvas(vec![item(-20.0)]),
+            &canvas(vec![item(-30.0)]),
+        );
+
+        assert_eq!(
+            damage,
+            vec![SCREEN],
+            "a canvas whose transformation moved damages its visible frame"
         );
     }
 }

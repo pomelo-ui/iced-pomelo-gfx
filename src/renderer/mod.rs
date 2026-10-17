@@ -226,21 +226,44 @@ impl Renderer {
             let _text = crate::profile::start(crate::profile::Phase::Text);
 
             for item in &layer.text {
+                let placement = Placement::of(item.transformation());
+                let item_clip = match item {
+                    Item::Live(_) => layer.bounds,
+                    Item::Group(_, clip_bounds, _) | Item::Cached(_, clip_bounds, _) => {
+                        let Some(c) = placement.map(*clip_bounds).intersection(&layer.bounds) else {
+                            continue;
+                        };
+                        c
+                    }
+                };
+
                 for text in item.as_slice() {
-                    self.draw_text(canvas, text, damage);
+                    self.draw_text(canvas, text, item_clip, damage, placement);
                 }
             }
         }
     }
 
     /// Draws one recorded run of text, clipped to `damage`.
-    fn draw_text(&self, canvas: &mut Canvas<'_>, text: &Text, damage: GfxRect) {
-        let Some(clip) = rect(text.clip.intersection(&Rectangle {
+    fn draw_text(
+        &self,
+        canvas: &mut Canvas<'_>,
+        text: &Text,
+        item_clip: Rectangle,
+        damage: GfxRect,
+        placement: Placement,
+    ) {
+        let text_clip = match placement.is_identity() {
+            true => text.clip.intersection(&item_clip),
+            false => placement.map(text.clip).intersection(&item_clip),
+        };
+
+        let Some(clip) = rect(text_clip.and_then(|c| c.intersection(&Rectangle {
             x: damage.left(),
             y: damage.top(),
             width: damage.width,
             height: damage.height,
-        })) else {
+        }))) else {
             return;
         };
 
@@ -249,18 +272,47 @@ impl Renderer {
 
         canvas.save();
         canvas.clip_rect(clip);
-        geometry::place(canvas, Placement::of(text.transformation));
+
+        let effective_placement = match placement.is_identity() {
+            true => Placement::of(text.transformation),
+            false => placement,
+        };
+        geometry::place(canvas, effective_placement);
 
         match &text.run {
             TextRun::Parameters(parameters) => {
                 let mut paragraphs = self.paragraphs.borrow_mut();
                 let (_, entry) = paragraphs.allocate(font_system.raw(), parameters.key());
 
+                let mut position = text.position;
+
+                position.x = match parameters.align_x {
+                    iced_core::text::Alignment::Default
+                    | iced_core::text::Alignment::Left
+                    | iced_core::text::Alignment::Justified => position.x,
+                    iced_core::text::Alignment::Center => {
+                        position.x - entry.min_bounds.width / 2.0
+                    }
+                    iced_core::text::Alignment::Right => {
+                        position.x - entry.min_bounds.width
+                    }
+                };
+
+                position.y = match parameters.align_y {
+                    iced_core::alignment::Vertical::Top => position.y,
+                    iced_core::alignment::Vertical::Center => {
+                        position.y - entry.min_bounds.height / 2.0
+                    }
+                    iced_core::alignment::Vertical::Bottom => {
+                        position.y - entry.min_bounds.height
+                    }
+                };
+
                 self.glyphs.borrow_mut().draw(
                     canvas,
                     font_system.raw(),
                     &entry.buffer,
-                    text.position,
+                    position,
                     text.color,
                 );
             }
@@ -434,17 +486,24 @@ impl iced_geometry::Renderer for Renderer {
     fn draw_geometry(&mut self, geometry: Self::Geometry) {
         let (layer, transformation) = self.layers.current_mut();
 
-        let item = match geometry {
+        match geometry {
             crate::geometry::Geometry::Live {
                 primitives,
+                text,
                 clip_bounds,
-            } => Item::Group(primitives, clip_bounds, transformation),
-            crate::geometry::Geometry::Cache(cache) => {
-                Item::Cached(cache.primitives, cache.clip_bounds, transformation)
+            } => {
+                layer.primitives.push(Item::Group(primitives, clip_bounds, transformation));
+                if !text.is_empty() {
+                    layer.text.push(Item::Group(text, clip_bounds, transformation));
+                }
             }
-        };
-
-        layer.primitives.push(item);
+            crate::geometry::Geometry::Cache(cache) => {
+                layer.primitives.push(Item::Cached(cache.primitives, cache.clip_bounds, transformation));
+                if !cache.text.is_empty() {
+                    layer.text.push(Item::Cached(cache.text, cache.clip_bounds, transformation));
+                }
+            }
+        }
     }
 }
 
@@ -536,6 +595,7 @@ impl text::Renderer for Renderer {
                 line_height: text.line_height.to_absolute(text.size).0,
                 font: text.font,
                 align_x: text.align_x,
+                align_y: text.align_y,
                 shaping: text.shaping,
                 bounds: text.bounds,
             }),

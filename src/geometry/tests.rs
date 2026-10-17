@@ -300,3 +300,29 @@ fn a_cache_keeps_the_same_commands() {
         "a cached geometry is the same commands it was cached from"
     );
 }
+
+#[test]
+fn canvas_text_is_recorded_and_cached() {
+    let mut frame = frame();
+
+    frame.fill_text(geometry::Text {
+        content: String::from("12:00"),
+        position: Point::new(10.0, 20.0),
+        color: IcedColor::WHITE,
+        size: 12.0.into(),
+        align_x: iced_core::text::Alignment::Right,
+        align_y: iced_core::alignment::Vertical::Center,
+        ..Default::default()
+    });
+
+    let geometry = frame.into_geometry();
+    assert_eq!(geometry.text().len(), 1);
+    let text = &geometry.text()[0];
+    assert_eq!(text.position, Point::new(10.0, 20.0));
+    assert_eq!(text.color, IcedColor::WHITE);
+
+    let cache = geometry.cache(Group::unique(), None);
+    let loaded = Geometry::load(&cache);
+    assert_eq!(loaded.text().len(), 1);
+    assert_eq!(loaded.text()[0].position, Point::new(10.0, 20.0));
+}

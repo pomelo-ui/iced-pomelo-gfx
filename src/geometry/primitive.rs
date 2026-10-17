@@ -172,6 +172,8 @@ pub struct Parameters {
     pub font: iced_core::Font,
     /// How the lines line up.
     pub align_x: iced_core::text::Alignment,
+    /// Vertical alignment of the text.
+    pub align_y: iced_core::alignment::Vertical,
     /// How the characters are shaped.
     pub shaping: iced_core::text::Shaping,
     /// The size it was laid out into.
