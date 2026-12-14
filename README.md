@@ -43,4 +43,4 @@ canvas half is what would let the feature exist.
 
 ## Licence
 
-GPL-3.0-only — see [`LICENSE`](LICENSE).
+Apache-2.0 — see [`LICENSE`](LICENSE).
